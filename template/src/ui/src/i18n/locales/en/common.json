@@ -1,0 +1,34 @@
+{
+  "app": {
+    "name": "AI Demo"
+  },
+  "nav": {
+    "hello": "Hello"
+  },
+  "header": {
+    "theme": "Theme",
+    "demoUser": "Demo user",
+    "demoTenant": "Demo tenant"
+  },
+  "hello": {
+    "title": "Hello, world!",
+    "subtitle": "Template demo view. Requests carry a fixed demo user and tenant.",
+    "user": "User",
+    "tenant": "Tenant",
+    "newGreeting": "New greeting",
+    "newGreetingDescription": "Saved in Postgres by the NestJS backend, scoped to the demo tenant.",
+    "message": "Message",
+    "placeholder": "Say hello…",
+    "send": "Send",
+    "listTitle": "Greetings",
+    "empty": "No greetings yet.",
+    "createdAt": "Created",
+    "saved": "Greeting saved",
+    "saveFailed": "Could not save greeting"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "description": "This page does not exist.",
+    "back": "Back to home"
+  }
+}

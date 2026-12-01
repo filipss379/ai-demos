@@ -1,0 +1,69 @@
+# Template demo stack: Postgres + NestJS backend + React UI.
+# Use the Makefile (`make up`) so both .env and .env.local are loaded.
+name: ${COMPOSE_PROJECT_NAME:-ai-demo-template}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-demo}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-demo}
+      POSTGRES_DB: ${DB_NAME:-demo}
+    ports:
+      - "${DB_HOST_PORT:-5442}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./src/backend
+      target: ${BUILD_TARGET:-dev}
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-demo}
+      DB_PASSWORD: ${DB_PASSWORD:-demo}
+      DB_NAME: ${DB_NAME:-demo}
+      DB_LOGGING: ${DB_LOGGING:-false}
+    ports:
+      - "${API_HOST_PORT:-3100}:3000"
+    volumes:
+      # Hot reload in dev: source is bind-mounted, node_modules stays from the image.
+      - ./src/backend/src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+
+  ui:
+    build:
+      context: ./src/ui
+      target: ${BUILD_TARGET:-dev}
+      args:
+        VITE_DEMO_USER_ID: ${DEMO_USER_ID:-}
+        VITE_DEMO_TENANT_ID: ${DEMO_TENANT_ID:-}
+    restart: unless-stopped
+    environment:
+      API_PROXY_TARGET: http://backend:3000
+      CHOKIDAR_USEPOLLING: "true"
+      VITE_DEMO_USER_ID: ${DEMO_USER_ID:-}
+      VITE_DEMO_TENANT_ID: ${DEMO_TENANT_ID:-}
+    ports:
+      # dev serves on 5173 (Vite), production on 8080 (nginx)
+      - "${UI_HOST_PORT:-5180}:${UI_CONTAINER_PORT:-5173}"
+    volumes:
+      - ./src/ui/src:/app/src
+      - ./src/ui/public:/app/public
+      - ./src/ui/index.html:/app/index.html
+    depends_on:
+      - backend
+
+volumes:
+  db-data:
