@@ -63,6 +63,24 @@ export class AiConfig {
     };
   }
 
+  /**
+   * Retries of a failed provider request by the SDK (408, 409, 429 with a short wait, 5xx, network errors). Only the
+   * initial request is retried, never a stream that has started.
+   */
+  get providerMaxRetries(): number {
+    return this.int('AI_PROVIDER_MAX_RETRIES', 2, 0);
+  }
+
+  /** The longest Retry-After of a 429 that the SDK may wait out; a longer one fails the reply and cools the model down. */
+  get providerMaxRetryWaitSeconds(): number {
+    return this.int('AI_PROVIDER_MAX_RETRY_WAIT_SECONDS', 5, 0);
+  }
+
+  /** How long a model is not called after a provider rate limit that came without a Retry-After. */
+  get providerDefaultCooldownSeconds(): number {
+    return this.int('AI_PROVIDER_DEFAULT_COOLDOWN_SECONDS', 30);
+  }
+
   /** Key of the admin API (`X-Admin-Key`); the admin API is off without it. */
   get adminApiKey(): string | undefined {
     return this.str('ADMIN_API_KEY');
@@ -73,8 +91,10 @@ export class AiConfig {
     return value ? value : undefined;
   }
 
-  private int(key: string, fallback: number): number {
+  private int(key: string, fallback: number, min = 1): number {
     const value = Number(this.str(key));
-    return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+    return Number.isFinite(value) && value >= min
+      ? Math.floor(value)
+      : fallback;
   }
 }

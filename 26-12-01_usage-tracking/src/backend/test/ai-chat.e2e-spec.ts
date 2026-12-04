@@ -14,9 +14,14 @@ import {
   type ChatRequest,
   type ProviderEvent,
 } from '../src/ai/providers/chat-provider.js';
+import {
+  ProviderQuotaExceededError,
+  ProviderRateLimitedError,
+} from '../src/ai/providers/provider-errors.js';
 
-/** One step of a scripted provider call: an event, a pause, or a failure. */
-type Step = ProviderEvent | { wait: number } | { fail: string };
+/** One step of a scripted provider call: an event, a pause, or a failure (a message, or the error to throw). */
+type Step =
+  ProviderEvent | { wait: number } | { fail: string } | { throw: unknown };
 
 /** A provider that plays back scripts instead of calling OpenAI / Anthropic. */
 class ScriptedProvider implements ChatProvider {
@@ -40,6 +45,7 @@ class ScriptedProvider implements ChatProvider {
     for (const step of script) {
       if ('wait' in step) await sleep(step.wait, undefined, { signal });
       else if ('fail' in step) throw new Error(step.fail);
+      else if ('throw' in step) throw step.throw;
       else yield step;
     }
   }
@@ -160,7 +166,10 @@ describe('AI chat usage tracking (e2e)', () => {
     ).body;
   });
 
-  afterEach(() => clock.reset());
+  afterEach(async () => {
+    clock.reset();
+    await db.query('DELETE FROM ai_model_cooldowns'); // a cooldown pauses a model for every team
+  });
 
   afterAll(async () => {
     await app.close();
@@ -441,6 +450,59 @@ describe('AI chat usage tracking (e2e)', () => {
     );
     expect(december).toMatchObject({ month: '2026-12-01' });
     expect(Number(december.cost_usd)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('pauses a model the provider rate-limited, for every request, until its Retry-After', async () => {
+    const teamId = await team({ monthlyLimitUsd: 10 });
+    const luna = model('gpt-6-luna').id;
+    // What the provider throws once the SDK's retries gave up (or skipped a long Retry-After).
+    openai.scripts.push([{ throw: new ProviderRateLimitedError(30) }]);
+    const limited = await send(teamId, { content: 'Hi', modelId: luna });
+    expect(limited.done).toMatchObject({
+      status: 'failed',
+      tokens: { total: 0 },
+    });
+    expect(limited.done.error).toMatch(/busy at the provider.*30s/);
+
+    // Refused before the provider is called, with the time left.
+    const callsBefore = openai.calls.length;
+    const paused = await send(
+      teamId,
+      { content: 'Again', modelId: luna },
+      randomUUID(),
+    );
+    expect(paused.response.status).toBe(503);
+    expect(paused.error.code).toBe('provider_busy');
+    expect(
+      Number(paused.response.headers['retry-after']),
+    ).toBeGreaterThanOrEqual(29);
+    expect(openai.calls.length).toBe(callsBefore);
+
+    // Other models are not affected, and the pause ends with the Retry-After.
+    expect(
+      (
+        await send(teamId, {
+          content: 'Other',
+          modelId: model('gpt-6.2-sol').id,
+        })
+      ).response.status,
+    ).toBe(200);
+    clock.advance(31_000);
+    expect(
+      (await send(teamId, { content: 'Later', modelId: luna })).done.status,
+    ).toBe('completed');
+  });
+
+  it('reports an exhausted provider quota without pausing the model', async () => {
+    const teamId = await team({ monthlyLimitUsd: 10 });
+    const luna = model('gpt-6-luna').id;
+    openai.scripts.push([{ throw: new ProviderQuotaExceededError() }]);
+    const failed = await send(teamId, { content: 'Hi', modelId: luna });
+    expect(failed.done).toMatchObject({ status: 'failed' });
+    expect(failed.done.error).toMatch(/no quota left/);
+    expect(
+      (await send(teamId, { content: 'Again', modelId: luna })).response.status,
+    ).toBe(200);
   });
 
   it('offers and calls only the models configured for the team', async () => {

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
+import { Clock } from '../common/clock/index.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AdminController } from './admin/admin.controller.js';
 import { AdminGuard } from './admin/admin.guard.js';
@@ -9,6 +10,7 @@ import { ChatController } from './chat/chat.controller.js';
 import { ChatService } from './chat/chat.service.js';
 import { ReplyRunnerService } from './chat/reply-runner.service.js';
 import { AI_ENTITIES } from './entities/index.js';
+import { ModelCooldownService } from './limits/model-cooldown.service.js';
 import { RateLimitService } from './limits/rate-limit.service.js';
 import { AnthropicProvider } from './providers/anthropic.provider.js';
 import { CHAT_PROVIDERS } from './providers/chat-provider.js';
@@ -25,15 +27,19 @@ import { UsageProcessorService } from './usage/usage-processor.service.js';
     AiConfig,
     {
       provide: CHAT_PROVIDERS,
-      inject: [AiConfig],
-      useFactory: (config: AiConfig) =>
+      inject: [AiConfig, Clock],
+      useFactory: (config: AiConfig, clock: Clock) =>
         config.fakeProviders
           ? [new FakeProvider('openai'), new FakeProvider('anthropic')]
-          : [new OpenAiProvider(config), new AnthropicProvider(config)],
+          : [
+              new OpenAiProvider(config, clock),
+              new AnthropicProvider(config, clock),
+            ],
     },
     ProviderRegistry,
     ModelCatalogService,
     RateLimitService,
+    ModelCooldownService,
     SpendingService,
     UsageProcessorService,
     ReplyRunnerService,

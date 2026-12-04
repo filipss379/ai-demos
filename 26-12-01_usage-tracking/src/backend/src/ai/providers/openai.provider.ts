@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import type { ResponseUsage } from 'openai/resources/responses/responses.js';
+import { Clock } from '../../common/clock/index.js';
 import { AiConfig } from '../ai.config.js';
 import type {
   ChatProvider,
@@ -7,6 +8,7 @@ import type {
   ProviderEvent,
   TokenUsage,
 } from './chat-provider.js';
+import { limitRetryWaits, mapProviderErrors } from './provider-errors.js';
 
 /**
  * OpenAI Responses API, streamed. Usage comes once, with the final event (`response.completed`, or
@@ -17,22 +19,40 @@ export class OpenAiProvider implements ChatProvider {
   readonly name = 'openai' as const;
   private client?: OpenAI;
 
-  constructor(private readonly config: AiConfig) {}
+  constructor(
+    private readonly config: AiConfig,
+    private readonly clock: Clock,
+  ) {}
 
   isConfigured(): boolean {
     return !!this.config.provider('openai').apiKey;
   }
 
-  async *stream(
+  /** Rate limits and exhausted quotas come out as ProviderRateLimitedError / ProviderQuotaExceededError. */
+  stream(
+    request: ChatRequest,
+    signal: AbortSignal,
+  ): AsyncIterable<ProviderEvent> {
+    return mapProviderErrors(
+      this.events(request, signal),
+      this.config.providerDefaultCooldownSeconds,
+      () => this.clock.now(),
+    );
+  }
+
+  private async *events(
     request: ChatRequest,
     signal: AbortSignal,
   ): AsyncIterable<ProviderEvent> {
     const settings = this.config.provider('openai');
-    // The SDK's retries are off: a retry of a call that already streamed text would show the user the text twice.
     this.client ??= new OpenAI({
       apiKey: settings.apiKey,
       baseURL: settings.baseUrl,
-      maxRetries: 0,
+      // The SDK retries the initial request (short 429s, 5xx, network); a long 429 fails at once (limitRetryWaits).
+      maxRetries: this.config.providerMaxRetries,
+      fetch: limitRetryWaits(this.config.providerMaxRetryWaitSeconds, () =>
+        this.clock.now(),
+      ),
     });
 
     const stream = await this.client.responses.create(

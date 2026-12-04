@@ -17,6 +17,7 @@ import {
   AiMessage,
   AiTeamSettings,
 } from '../entities/index.js';
+import { ModelCooldownService } from '../limits/model-cooldown.service.js';
 import { RateLimitService } from '../limits/rate-limit.service.js';
 import type { ChatTurn } from '../providers/chat-provider.js';
 import { ProviderRegistry } from '../providers/provider-registry.js';
@@ -34,10 +35,21 @@ export class RateLimitedException extends HttpException implements RetryAfter {
   }
 }
 
+/** 503: the provider asked us to stop calling the model for a while; the filter sets Retry-After. */
+export class ProviderBusyException extends HttpException implements RetryAfter {
+  constructor(
+    readonly retryAfterSeconds: number,
+    body: object,
+  ) {
+    super(body, HttpStatus.SERVICE_UNAVAILABLE);
+  }
+}
+
 /**
  * Sending a message. Everything that can reject it is checked BEFORE anything is saved or any model is called, under the
  * team's advisory lock (so concurrent messages of a team are counted one at a time, across instances):
- * rate limits (RPM/TPM per user and per team), the monthly spending limit, the model. Then the user message and an
+ * rate limits (RPM/TPM per user and per team), the monthly spending limit, the model (and whether the provider asked
+ * us to pause it). Then the user message and an
  * in-progress assistant reply are saved, and the reply is generated in the background.
  */
 @Injectable()
@@ -49,6 +61,7 @@ export class ChatService {
     private readonly rateLimits: RateLimitService,
     private readonly spending: SpendingService,
     private readonly runner: ReplyRunnerService,
+    private readonly cooldowns: ModelCooldownService,
     private readonly clock: Clock,
   ) {}
 
@@ -123,6 +136,14 @@ export class ChatService {
           });
         }
         const provider = this.providers.configured(model.provider)!;
+        const busy = await this.cooldowns.retryAfterSeconds(model.id, now, db);
+        if (busy) {
+          throw new ProviderBusyException(busy, {
+            code: 'provider_busy',
+            message: `${model.displayName} is busy at the provider (rate limit). Try again in ${busy}s or pick another model.`,
+            retryAfterSeconds: busy,
+          });
+        }
 
         let conversation: AiConversation;
         let history: AiMessage[] = [];

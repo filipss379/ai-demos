@@ -3,6 +3,11 @@ import { Clock } from '../../common/clock/index.js';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager } from 'typeorm';
 import { AiConfig } from '../ai.config.js';
+import { ModelCooldownService } from '../limits/model-cooldown.service.js';
+import {
+  ProviderQuotaExceededError,
+  ProviderRateLimitedError,
+} from '../providers/provider-errors.js';
 import {
   AiConversation,
   AiMessage,
@@ -51,6 +56,7 @@ export class ReplyRunnerService implements OnApplicationShutdown {
     @InjectEntityManager() private readonly db: EntityManager,
     private readonly config: AiConfig,
     private readonly clock: Clock,
+    private readonly cooldowns: ModelCooldownService,
   ) {}
 
   start(job: ReplyJob): AsyncQueue<ReplyEvent> {
@@ -150,11 +156,35 @@ export class ReplyRunnerService implements OnApplicationShutdown {
             : cause === 'shutdown'
               ? 'The server stopped while generating the reply.'
               : 'The model call failed.';
-      if (!cause)
+      if (!cause && error instanceof ProviderRateLimitedError) {
+        // Pushback that outlasted the SDK's retries: no one calls this model until the provider's Retry-After.
+        const seconds = error.retryAfterSeconds;
+        message = `${model.displayName} is busy at the provider (rate limit). Try again in ${seconds}s.`;
+        this.logger.warn(
+          `Reply ${reply.id}: ${model.provider}/${model.name} rate-limited, cooling down for ${seconds}s`,
+        );
+        await this.cooldowns
+          .coolDown(model.id, seconds, 'rate_limited')
+          .catch((e: unknown) =>
+            this.logger.error(
+              `Cooldown of model ${model.id} not recorded`,
+              e as Error,
+            ),
+          );
+      } else if (!cause && error instanceof ProviderQuotaExceededError) {
+        // Billing, not load: waiting doesn't help, so no cooldown; every call fails fast at the provider until fixed.
+        message =
+          'The AI provider account has no quota left. Ask an administrator to check its billing.';
+        this.logger.error(
+          `Reply ${reply.id}: ${model.provider} quota exhausted`,
+          error,
+        );
+      } else if (!cause) {
         this.logger.error(
           `Reply ${reply.id} (${model.provider}/${model.name}) failed`,
           error as Error,
         );
+      }
     } else if (stopReason === 'refusal') {
       status = 'failed';
       message = 'The model declined to answer.';

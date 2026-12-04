@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { Clock } from '../../common/clock/index.js';
 import { AiConfig } from '../ai.config.js';
 import type {
   ChatProvider,
@@ -6,6 +7,7 @@ import type {
   ProviderEvent,
   TokenUsage,
 } from './chat-provider.js';
+import { limitRetryWaits, mapProviderErrors } from './provider-errors.js';
 
 type AnthropicUsage = {
   input_tokens?: number | null;
@@ -23,13 +25,28 @@ export class AnthropicProvider implements ChatProvider {
   readonly name = 'anthropic' as const;
   private client?: Anthropic;
 
-  constructor(private readonly config: AiConfig) {}
+  constructor(
+    private readonly config: AiConfig,
+    private readonly clock: Clock,
+  ) {}
 
   isConfigured(): boolean {
     return !!this.config.provider('anthropic').apiKey;
   }
 
-  async *stream(
+  /** Rate limits and exhausted quotas come out as ProviderRateLimitedError / ProviderQuotaExceededError. */
+  stream(
+    request: ChatRequest,
+    signal: AbortSignal,
+  ): AsyncIterable<ProviderEvent> {
+    return mapProviderErrors(
+      this.events(request, signal),
+      this.config.providerDefaultCooldownSeconds,
+      () => this.clock.now(),
+    );
+  }
+
+  private async *events(
     request: ChatRequest,
     signal: AbortSignal,
   ): AsyncIterable<ProviderEvent> {
@@ -37,7 +54,11 @@ export class AnthropicProvider implements ChatProvider {
     this.client ??= new Anthropic({
       apiKey: settings.apiKey,
       baseURL: settings.baseUrl,
-      maxRetries: 0,
+      // The SDK retries the initial request (short 429s, 5xx, network); a long 429 fails at once (limitRetryWaits).
+      maxRetries: this.config.providerMaxRetries,
+      fetch: limitRetryWaits(this.config.providerMaxRetryWaitSeconds, () =>
+        this.clock.now(),
+      ),
     });
 
     const stream = this.client.messages.stream(
