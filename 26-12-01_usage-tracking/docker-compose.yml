@@ -1,0 +1,82 @@
+# Template demo stack: Postgres + NestJS backend + React UI.
+# Use the Makefile (`make up`, `make watch`) so both .env and .env.local are loaded.
+# Services run their built images (no bind mounts). `make watch` (docker compose watch) rebuilds and replaces a service
+# when its files change: https://docs.docker.com/compose/how-tos/file-watch/
+name: ${COMPOSE_PROJECT_NAME:-ai-demo-usage-tracking}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-demo}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-demo}
+      POSTGRES_DB: ${DB_NAME:-demo}
+    ports:
+      - "${DB_HOST_PORT:-5443}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./src/backend
+      target: production
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-demo}
+      DB_PASSWORD: ${DB_PASSWORD:-demo}
+      DB_NAME: ${DB_NAME:-demo}
+      DB_LOGGING: ${DB_LOGGING:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_EFFORT: ${OPENAI_EFFORT:-}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-}
+      AI_FAKE_PROVIDERS: ${AI_FAKE_PROVIDERS:-false}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
+      AI_REPLY_TIMEOUT_MS: ${AI_REPLY_TIMEOUT_MS:-}
+      AI_USAGE_PROCESSOR_INTERVAL_MS: ${AI_USAGE_PROCESSOR_INTERVAL_MS:-}
+      AI_DEFAULT_TEAM_RPM: ${AI_DEFAULT_TEAM_RPM:-}
+      AI_DEFAULT_TEAM_TPM: ${AI_DEFAULT_TEAM_TPM:-}
+      AI_DEFAULT_USER_RPM: ${AI_DEFAULT_USER_RPM:-}
+      AI_DEFAULT_USER_TPM: ${AI_DEFAULT_USER_TPM:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+    ports:
+      - "${API_HOST_PORT:-3101}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: rebuild
+          path: ./src/backend
+          ignore: [node_modules/, dist/, coverage/, test/, .claude/, "*.md"]
+
+  ui:
+    build:
+      context: ./src/ui
+      target: production
+      args:
+        VITE_DEMO_USER_ID: ${DEMO_USER_ID:-}
+        VITE_DEMO_TENANT_ID: ${DEMO_TENANT_ID:-}
+    restart: unless-stopped
+    ports:
+      # nginx serves the built UI and forwards /api to the backend (nginx.conf)
+      - "${UI_HOST_PORT:-5181}:8080"
+    depends_on:
+      - backend
+    develop:
+      watch:
+        - action: rebuild
+          path: ./src/ui
+          ignore: [node_modules/, dist/, .claude/, "*.md"]
+
+volumes:
+  db-data:

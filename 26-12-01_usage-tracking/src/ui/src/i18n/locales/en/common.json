@@ -1,0 +1,44 @@
+{
+  "app": {
+    "name": "Usage Tracking"
+  },
+  "nav": {
+    "chat": "Chat"
+  },
+  "header": {
+    "theme": "Theme",
+    "demoUser": "Demo user",
+    "demoTenant": "Demo tenant"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "description": "This page does not exist.",
+    "back": "Back to home"
+  },
+  "chat": {
+    "conversation": "Conversation",
+    "newConversation": "New conversation",
+    "noConversations": "No conversations yet.",
+    "emptyTitle": "Start a conversation",
+    "emptyDescription": "Pick a model and send a message. Every reply records its token usage, also when it fails or you stop it.",
+    "placeholder": "Message… (Enter to send, Shift+Enter for a new line)",
+    "noModels": "No model is available for your team.",
+    "model": "Model",
+    "send": "Send",
+    "stop": "Stop",
+    "sendFailed": "Could not send the message",
+    "stopFailed": "Could not stop the reply",
+    "status": {
+      "failed": "Failed",
+      "cancelled": "Stopped"
+    },
+    "tokens": "{{input}} in ({{cached}} cached) · {{output}} out",
+    "tokensTitle": "Tokens of this reply as reported by the provider",
+    "estimated": "partly estimated",
+    "usage": {
+      "used": "{{percent}}% of monthly budget",
+      "noBudget": "No AI budget",
+      "tokens": "This month: you {{user}} tokens, team {{team}} tokens"
+    }
+  }
+}
