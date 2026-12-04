@@ -6,7 +6,8 @@ Copy this folder to start a new demo (`cp -R template my-demo`) and change `COMP
 ## Run
 
 ```bash
-make up        # creates .env from .env.example if missing, starts db + backend + ui
+make up        # creates .env from .env.example if missing, builds and starts db + backend + ui
+make watch     # make up, then rebuilds and replaces backend/ui when their files change
 make logs      # follow logs (SERVICE=backend for one service)
 make rebuild   # rebuild images without cache and recreate containers
 make down      # stop (keeps data);  make clean  also deletes the db volume
@@ -16,7 +17,15 @@ make help      # everything else (migrations, psql, ...)
 - UI: http://localhost:5180
 - API: http://localhost:3100/api/health
 
-Env: `.env` (from `.env.example`) then `.env.local` (git-ignored, overrides `.env`). `BUILD_TARGET=dev` gives hot reload; `production` builds nginx/node images (set `UI_CONTAINER_PORT=8080`).
+Env: `.env` (from `.env.example`) then `.env.local` (git-ignored, overrides `.env`).
+
+The containers always run the built images: the backend as `node dist/main.js`, the UI as static files in nginx, which
+forwards `/api` to the backend. There are no bind mounts or watchers inside the containers; `make watch` uses
+[Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/) to rebuild an image and replace its container when
+its files change (tens of seconds). For faster loops on one side, run it on your machine instead: `make install`, stop
+that container (`docker compose stop backend`), then `npm run start:dev` in `src/backend` (with `DB_PORT` set to
+`DB_HOST_PORT`) or `npm run dev` in `src/ui` (Vite on 5173, proxying `/api` to `API_PROXY_TARGET`, by default
+http://localhost:3000).
 
 ## Identity (no login)
 
@@ -41,4 +50,5 @@ src/backend   NestJS 12 (ESM) + TypeORM + Postgres
   src/database             shared DB options, CLI data source, migrations (run on startup)
 ```
 
-New migration after changing entities: `make migration-generate NAME=AddFoo` (stack must be running).
+New migration after changing entities: `make migration-generate NAME=AddFoo`. It runs on your machine (`make install`
+first) against the stack's Postgres, so the stack must be running; the migration runs on the next start.

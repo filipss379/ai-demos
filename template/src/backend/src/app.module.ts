@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ClockModule } from './common/clock/index.js';
+import { HttpErrorFilter } from './common/http-error.filter.js';
 import { IdentityModule } from './common/identity/identity.module.js';
 import { databaseOptions } from './database/database.config.js';
 import { GreetingsModule } from './greetings/greetings.module.js';
@@ -21,9 +24,11 @@ import { HealthController } from './health/health.controller.js';
         migrationsRun: true, // apply pending migrations on startup
       }),
     }),
+    ClockModule,
     IdentityModule,
     GreetingsModule,
   ],
   controllers: [HealthController],
+  providers: [{ provide: APP_FILTER, useClass: HttpErrorFilter }],
 })
 export class AppModule {}

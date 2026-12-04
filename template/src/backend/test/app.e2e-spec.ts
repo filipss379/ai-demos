@@ -22,8 +22,14 @@ describe('App (e2e)', () => {
     return request(app.getHttpServer()).get('/api/health').expect(200);
   });
 
-  it('GET /api/greetings rejects requests without identity headers', () => {
-    return request(app.getHttpServer()).get('/api/greetings').expect(400);
+  it('GET /api/greetings rejects requests without identity headers', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/greetings')
+      .expect(400);
+    expect(response.body).toEqual({
+      code: 'bad_request',
+      message: expect.any(String),
+    });
   });
 
   afterAll(async () => {

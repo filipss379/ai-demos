@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Clock } from '../common/clock/index.js';
 import type { RequestIdentity } from '../common/identity/index.js';
 import { Greeting } from './greeting.entity.js';
 
@@ -9,6 +10,7 @@ export class GreetingsService {
   constructor(
     @InjectRepository(Greeting)
     private readonly greetings: Repository<Greeting>,
+    private readonly clock: Clock,
   ) {}
 
   /** Always scope by tenant in the WHERE clause. */
@@ -25,7 +27,12 @@ export class GreetingsService {
     message: string,
   ): Promise<Greeting> {
     return this.greetings.save(
-      this.greetings.create({ tenantId, userId, message }),
+      this.greetings.create({
+        tenantId,
+        userId,
+        message,
+        createdAt: this.clock.now(),
+      }),
     );
   }
 }

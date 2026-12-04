@@ -1,5 +1,7 @@
 # Template demo stack: Postgres + NestJS backend + React UI.
-# Use the Makefile (`make up`) so both .env and .env.local are loaded.
+# Use the Makefile (`make up`, `make watch`) so both .env and .env.local are loaded.
+# Services run their built images (no bind mounts). `make watch` (docker compose watch) rebuilds and replaces a service
+# when its files change: https://docs.docker.com/compose/how-tos/file-watch/
 name: ${COMPOSE_PROJECT_NAME:-ai-demo-template}
 
 services:
@@ -23,7 +25,7 @@ services:
   backend:
     build:
       context: ./src/backend
-      target: ${BUILD_TARGET:-dev}
+      target: production
     restart: unless-stopped
     environment:
       PORT: 3000
@@ -35,35 +37,33 @@ services:
       DB_LOGGING: ${DB_LOGGING:-false}
     ports:
       - "${API_HOST_PORT:-3100}:3000"
-    volumes:
-      # Hot reload in dev: source is bind-mounted, node_modules stays from the image.
-      - ./src/backend/src:/app/src
     depends_on:
       db:
         condition: service_healthy
+    develop:
+      watch:
+        - action: rebuild
+          path: ./src/backend
+          ignore: [node_modules/, dist/, coverage/, test/, .claude/, "*.md"]
 
   ui:
     build:
       context: ./src/ui
-      target: ${BUILD_TARGET:-dev}
+      target: production
       args:
         VITE_DEMO_USER_ID: ${DEMO_USER_ID:-}
         VITE_DEMO_TENANT_ID: ${DEMO_TENANT_ID:-}
     restart: unless-stopped
-    environment:
-      API_PROXY_TARGET: http://backend:3000
-      CHOKIDAR_USEPOLLING: "true"
-      VITE_DEMO_USER_ID: ${DEMO_USER_ID:-}
-      VITE_DEMO_TENANT_ID: ${DEMO_TENANT_ID:-}
     ports:
-      # dev serves on 5173 (Vite), production on 8080 (nginx)
-      - "${UI_HOST_PORT:-5180}:${UI_CONTAINER_PORT:-5173}"
-    volumes:
-      - ./src/ui/src:/app/src
-      - ./src/ui/public:/app/public
-      - ./src/ui/index.html:/app/index.html
+      # nginx serves the built UI and forwards /api to the backend (nginx.conf)
+      - "${UI_HOST_PORT:-5180}:8080"
     depends_on:
       - backend
+    develop:
+      watch:
+        - action: rebuild
+          path: ./src/ui
+          ignore: [node_modules/, dist/, .claude/, "*.md"]
 
 volumes:
   db-data:

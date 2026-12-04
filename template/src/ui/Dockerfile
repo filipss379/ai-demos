@@ -9,14 +9,6 @@ FROM base AS deps
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
-# --- Dev stage: Vite dev server with hot reload (default for docker compose) ---
-FROM deps AS dev
-ENV NODE_ENV=development
-ENV PATH="/app/node_modules/.bin:${PATH}"
-COPY . .
-EXPOSE 5173
-CMD ["npm", "run", "dev"]
-
 # --- Build stage: compile the application ---
 FROM deps AS build
 ARG VITE_DEMO_USER_ID
@@ -26,7 +18,7 @@ COPY . .
 ENV NODE_ENV=production
 RUN npm run build
 
-# --- Production stage: serve with nginx ---
+# --- Production stage: serve with nginx; the image docker compose runs (`make watch` rebuilds it on changes) ---
 FROM nginx:1.29-alpine AS production
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
@@ -35,4 +27,4 @@ RUN chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /var/log/nginx &
 USER nginx
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -q --spider http://localhost:8080/ || exit 1
+    CMD wget -q --spider http://127.0.0.1:8080/ || exit 1
