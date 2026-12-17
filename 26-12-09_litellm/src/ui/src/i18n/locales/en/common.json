@@ -1,0 +1,50 @@
+{
+  "app": {
+    "name": "LiteLLM"
+  },
+  "nav": {
+    "chat": "Chat"
+  },
+  "header": {
+    "theme": "Theme",
+    "demoUser": "Demo user",
+    "demoTenant": "Demo tenant"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "description": "This page does not exist.",
+    "back": "Back to home"
+  },
+  "chat": {
+    "conversation": "Conversation",
+    "newConversation": "New conversation",
+    "noConversations": "No conversations yet.",
+    "emptyTitle": "Start a conversation",
+    "emptyDescription": "Pick a model and send a message. The app talks only to LiteLLM, which applies your team's models, budgets and rate limits, falls back to another model when one fails, and records the cost of every reply.",
+    "placeholder": "Message\u2026 (Enter to send, Shift+Enter for a new line)",
+    "noModels": "No model is available for your team.",
+    "model": "Model",
+    "send": "Send",
+    "stop": "Stop",
+    "sendFailed": "Could not send the message",
+    "stopFailed": "Could not stop the reply",
+    "status": {
+      "failed": "Failed",
+      "cancelled": "Stopped"
+    },
+    "tokens": "{{input}} in ({{cached}} cached) \u00b7 {{output}} out",
+    "tokensTitle": "Tokens of this reply as reported by LiteLLM; its cost is in LiteLLM's spend logs",
+    "usage": {
+      "team": "Team",
+      "you": "You",
+      "used": "{{percent}}%",
+      "noLimit": "no limit",
+      "disabled": "AI is not enabled for your team",
+      "resets": "Budgets reset on {{date}}",
+      "tokens": "This month: you {{user}} tokens, team {{team}} tokens"
+    },
+    "usageMissing": "usage not reported (stream ended early; LiteLLM still logs the call)",
+    "fallback": "answered by {{model}}",
+    "fallbackTitle": "The model asked for failed or was cooling down, so LiteLLM fell back to another model"
+  }
+}

@@ -1,0 +1,89 @@
+# Like config.yaml, but no provider is called and no API key is needed (LITELLM_CONFIG=config.fake.yaml):
+# every model answers with `mock_response` (LiteLLM's mock mode, with synthetic token usage, priced like real calls).
+# Claude Sonnet 5.5 always fails with a provider rate limit (429), to show retries, cooldown and the fallback to
+# GPT-6.2 Sol: the reply comes from GPT-6.2 Sol, and Sonnet is cooled down for 30 s.
+
+model_list:
+  # model_name is the public name the app sends (`model`), litellm_params says where it goes. Several entries with the
+  # same model_name are deployments of one model, load balanced by the router (e.g. OpenAI + Azure OpenAI).
+  # Prices come from LiteLLM's built-in price list (model_prices_and_context_window.json, updated with each release).
+  # Set model_info prices (input_cost_per_token, output_cost_per_token, ...) only for a model that isn't in it, or
+  # model_info.base_model for a deployment with its own name (e.g. Azure); discounts: Cost Tracking in the admin UI.
+  - model_name: gpt-6.2-sol
+    litellm_params:
+      model: openai/gpt-6.2-sol
+      mock_response: "This is a canned reply from LiteLLM's mock mode: no provider was called, but the tokens and the cost of this reply are tracked like for a real one."
+      # The provider's own limits of this deployment: the router routes around a deployment at its limit
+      rpm: 500
+      tpm: 2000000
+
+  - model_name: gpt-6-luna
+    litellm_params:
+      model: openai/gpt-6-luna
+      mock_response: "This is a canned reply from LiteLLM's mock mode: no provider was called, but the tokens and the cost of this reply are tracked like for a real one."
+      rpm: 500
+      tpm: 2000000
+
+  - model_name: claude-sonnet-5-5
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      mock_response: litellm.RateLimitError
+      rpm: 50
+      tpm: 400000
+
+  - model_name: claude-haiku-5-5
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      mock_response: "This is a canned reply from LiteLLM's mock mode: no provider was called, but the tokens and the cost of this reply are tracked like for a real one."
+      rpm: 50
+      tpm: 400000
+
+router_settings:
+  # Shared state of the router (cooldowns, usage per deployment) across LiteLLM instances
+  redis_host: os.environ/REDIS_HOST
+  redis_port: os.environ/REDIS_PORT
+  routing_strategy: simple-shuffle
+  # Retries of a failed call on the same model group (other deployments first), before falling back
+  num_retries: 2
+  retry_after: 1
+  timeout: 120
+  # Cooldown: a deployment that fails `allowed_fails` times in a minute (or answers 429) is skipped for
+  # `cooldown_time` seconds by every instance (a provider's Retry-After, when given, wins)
+  allowed_fails: 1
+  cooldown_time: 30
+  # Fallback: when a model fails after its retries (incl. 429 / cooldown), the same request goes to the next model.
+  # The fallback is used only if the caller's key/team may use it.
+  fallbacks:
+    - claude-sonnet-5-5: ["gpt-6.2-sol"]
+    - gpt-6.2-sol: ["claude-sonnet-5-5"]
+    - claude-haiku-5-5: ["gpt-6-luna"]
+    - gpt-6-luna: ["claude-haiku-5-5"]
+  # A prompt too long for the model's context window goes to a model with a larger one
+  context_window_fallbacks:
+    - gpt-6-luna: ["gpt-6.2-sol"]
+
+litellm_settings:
+  # Redis for LiteLLM's internal counters (rate limits of keys, users and teams) shared by every instance.
+  # default_off: responses are NOT cached unless a request asks for it ({"cache": {"use-cache": true}}).
+  cache: true
+  cache_params:
+    type: redis
+    mode: default_off
+  # Drop request params a provider doesn't support instead of failing the call
+  drop_params: true
+  # Prompts and responses are not stored in the spend logs (only tokens, cost, ids, timings)
+  turn_off_message_logging: true
+  # Default limits of every end user (the `user` the app sends, one per person): RPM/TPM only, no USD budget. The budget
+  # record is created by litellm/scripts/setup-demo-team.sh; an admin can link another one to a user (/customer/update).
+  max_end_user_budget_id: per-user-default
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Spend updates are buffered in Redis and written to Postgres in batches, so counters stay correct with several
+  # instances writing at once
+  use_redis_transaction_buffer: true
+  # Keep spend logs (per-request rows with tokens and cost) for 90 days
+  maximum_spend_logs_retention_period: 90d
+  # Store the prompt/response of each request in the spend logs: off (privacy); turn on to see them in the UI's Logs
+  store_prompts_in_spend_logs: false

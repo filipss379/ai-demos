@@ -1,0 +1,170 @@
+# LiteLLM demo stack: Postgres + Redis + LiteLLM proxy + NestJS backend + React UI.
+# Use the Makefile (`make up`, `make watch`) so both .env and .env.local are loaded.
+# Postgres holds two databases: the app's (DB_NAME) and LiteLLM's own (LITELLM_DB_NAME, owned by its own role, created
+# by litellm-db-init). Redis is LiteLLM's shared state (rate limit counters,
+# cooldowns, spend buffer), so several LiteLLM instances would see the same numbers.
+name: ${COMPOSE_PROJECT_NAME:-ai-demo-litellm}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-demo}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-demo}
+      POSTGRES_DB: ${DB_NAME:-demo}
+    ports:
+      - "${DB_HOST_PORT:-5444}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot: creates LiteLLM's own role and database on the same Postgres server (if missing), then exits
+  litellm-db-init:
+    image: postgres:17-alpine
+    restart: "no"
+    entrypoint: ["sh", "/scripts/create-database.sh"]
+    environment:
+      POSTGRES_USER: ${DB_USER:-demo}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-demo}
+      POSTGRES_DB: ${DB_NAME:-demo}
+      LITELLM_DB_NAME: ${LITELLM_DB_NAME:-litellm}
+      LITELLM_DB_USER: ${LITELLM_DB_USER:-litellm}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD:-litellm}
+    volumes:
+      - ./litellm/scripts:/scripts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  litellm:
+    image: ghcr.io/berriai/litellm:${LITELLM_VERSION:-v1.112.3}
+    restart: unless-stopped
+    command: ["--config", "/app/config/${LITELLM_CONFIG:-config.yaml}", "--port", "4000"]
+    environment:
+      DATABASE_URL: postgresql://${LITELLM_DB_USER:-litellm}:${LITELLM_DB_PASSWORD:-litellm}@db:5432/${LITELLM_DB_NAME:-litellm}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      # Encrypts provider credentials that are added in the admin UI (stored in LiteLLM's database). Never change it
+      # once models were added there, or they can no longer be decrypted.
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+      # The built-in admin of the admin UI (http://localhost:LITELLM_HOST_PORT/ui)
+      UI_USERNAME: ${LITELLM_UI_USERNAME:-admin}
+      UI_PASSWORD: ${LITELLM_UI_PASSWORD}
+      # Models added in the admin UI are kept in the database, next to the ones from the config file
+      STORE_MODEL_IN_DB: "True"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LITELLM_LOG: ${LITELLM_LOG:-INFO}
+      # No telemetry to LiteLLM's servers
+      LITELLM_TELEMETRY: "False"
+    volumes:
+      - ./litellm:/app/config:ro
+    ports:
+      - "${LITELLM_HOST_PORT:-4002}:4000"
+    depends_on:
+      litellm-db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The image has python but no curl
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+
+  # One-shot: creates the demo team in LiteLLM (idempotent), then exits
+  litellm-setup:
+    image: curlimages/curl:8.17.0
+    restart: "no"
+    entrypoint: ["sh", "/scripts/setup-demo-team.sh"]
+    environment:
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      DEMO_TENANT_ID: ${DEMO_TENANT_ID}
+      DEMO_TEAM_ALIAS: ${DEMO_TEAM_ALIAS:-Demo tenant}
+      DEMO_TEAM_MODELS: ${DEMO_TEAM_MODELS}
+      DEMO_TEAM_BUDGET_USD: ${DEMO_TEAM_BUDGET_USD:-5}
+      DEMO_TEAM_BUDGET_DURATION: ${DEMO_TEAM_BUDGET_DURATION:-1mo}
+      DEMO_TEAM_RPM: ${DEMO_TEAM_RPM:-60}
+      DEMO_TEAM_TPM: ${DEMO_TEAM_TPM:-400000}
+      DEMO_USER_RPM: ${DEMO_USER_RPM:-10}
+      DEMO_USER_TPM: ${DEMO_USER_TPM:-100000}
+    volumes:
+      - ./litellm/scripts:/scripts:ro
+    depends_on:
+      litellm:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./src/backend
+      target: production
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-demo}
+      DB_PASSWORD: ${DB_PASSWORD:-demo}
+      DB_NAME: ${DB_NAME:-demo}
+      DB_LOGGING: ${DB_LOGGING:-false}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      AI_SYSTEM_PROMPT: ${AI_SYSTEM_PROMPT:-}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
+      AI_REPLY_TIMEOUT_MS: ${AI_REPLY_TIMEOUT_MS:-}
+    ports:
+      - "${API_HOST_PORT:-3102}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: rebuild
+          path: ./src/backend
+          ignore: [node_modules/, dist/, coverage/, test/, .claude/, "*.md"]
+
+  ui:
+    build:
+      context: ./src/ui
+      target: production
+      args:
+        VITE_DEMO_USER_ID: ${DEMO_USER_ID:-}
+        VITE_DEMO_TENANT_ID: ${DEMO_TENANT_ID:-}
+    restart: unless-stopped
+    ports:
+      # nginx serves the built UI and forwards /api to the backend (nginx.conf)
+      - "${UI_HOST_PORT:-5182}:8080"
+    depends_on:
+      - backend
+    develop:
+      watch:
+        - action: rebuild
+          path: ./src/ui
+          ignore: [node_modules/, dist/, .claude/, "*.md"]
+
+volumes:
+  db-data:
+  redis-data:
