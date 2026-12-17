@@ -22,20 +22,23 @@ Wszystko startujemy jednym poleceniem z [Makefile](Makefile), a po zmianie plik�
 ## Konfiguracja dostępnych modeli i pricingu
 W poprzednim przykładzie sami musieliśmy utrzymyć listę dostępnych modeli wraz z cenami oraz admin API do ich aktualizowania. Tutaj to wszystko zastępuje jedna sekcja pliku [litellm/config.yaml](litellm/config.yaml). Każdy wpis to publiczna nazwa modelu (tę wysyła aplikacja), miejsce, do którego trafia request (provider i jego klucz z env) oraz opcjonalnie własne limity RPM/TPM danego deploymentu.
 
-Ceny w ogóle nie muszą tam być. LiteLLM ma wbudowaną mapę cen modeli (z cenami za input, output, cache read i cache write), którą aktualizuje z każdą wersją. W moim demo nadpisuję je w `model_info` dla każdego modelu, ale tylko po to, żeby koszty zgadzały się z poprzednim demo i dało się je porównać.
+Cen w ogóle tam nie ma. LiteLLM ma wbudowaną mapę cen modeli (z cenami za input, output, cache read i cache write), którą aktualizuje z każdą wersją, i to z niej liczy koszt każdego requestu. Własne ceny w `model_info` ustawia się tylko dla modelu, którego w mapie nie ma (np. self-hosted albo nowszy niż nasza wersja LiteLLM). 
 
-![Model Management: modele zdefiniowane w configu, z cenami](images/01-model-management.png)
+![Model Management: modele zdefiniowane w configu, z cenami z wbudowanej mapy LiteLLM](images/01-model-management.png)
+
 *Model Management. Modele z config.yaml mają w kolumnie "Created By" wpis "Defined in config" i nie da się ich edytować z UI.*
 
 Tu jest pierwsza ważna decyzja: gdzie trzymać modele. Masz dwie drogi i obie działają naraz. Modele z pliku są tylko do odczytu w panelu, więc zmiana idzie przez commit i review jak każda inna zmiana w repo. Modele dodane z panelu (zakładka Add Model) lądują w bazie LiteLLM, a ich poświadczenia są szyfrowane. Ja zostałbym przy config as code, a panel zostawił do analityki.
 
 ![Add Model: dodawanie modelu z poziomu panelu](images/02-add-model.png)
+
 *Add Model: ta sama konfiguracja, ale klikana. Model trafia do bazy LiteLLM, a nie do pliku.*
 
 ## Modele per tenant
 Pamiętasz konfigurację modeli per tenant i sprawdzanie dostępu przy każdej wiadomości? W LiteLLM tenant to po prostu **team**, a jako `team_id` używam dokładnie tego samego identyfikatora, który ma tenant w aplikacji. Team ma listę dozwolonych modeli i LiteLLM odrzuca każdy request z modelem spoza niej. Nie musimy już niczego sprawdzać samodzielnie, a ktoś, kto wyśle request z dowolnym `modelId`, i tak dostanie błąd.
 
 ![Team: przegląd z budżetem, limitami i modelami](images/03-team-overview.png)
+
 *Strona teamu (Teams → Demo tenant → Overview). Budżet, limity RPM/TPM, lista modeli i klucze w jednym miejscu.*
 
 Team można stworzyć na trzy sposoby:
@@ -43,9 +46,11 @@ Team można stworzyć na trzy sposoby:
 - **API.** Te same pola przyjmuje endpoint `/team/new`. Dokładne wywołania (tworzenie, aktualizacja, blokowanie teamu) są w sekcji "Admin tasks" w [README.md](README.md).
 
 ![Create Team: formularz tworzenia teamu](images/04-create-team.png)
+
 *Create Team wypełniony przykładowymi danymi (bez zapisu). Zwróć uwagę na "Premium feature" przy budżetach per model: to funkcja płatnej wersji.*
 
 ![Swagger LiteLLM: endpoint /team/new](images/19-swagger-team-new.png)
+
 *To samo przez API. Swagger pod głównym adresem opisuje wszystkie pola.*
 
 Po stronie aplikacji jest tylko jedno miejsce, które o tym wie. Użytkownik danego tenanta widzi tylko te modele, które zwracane są z LiteLLM ([litellm-chat.service.ts](src/backend/src/ai/litellm/litellm-chat.service.ts)). Gdyby mimo to ktoś próbował użyć modelu spoza listy, [litellm-errors.ts](src/backend/src/ai/litellm/litellm-errors.ts) zmapuje odpowiedź LiteLLM na czytelny błąd `model_unavailable`. Tenant, który nie ma teamu w LiteLLM, dostaje `ai_not_enabled` ([tenant-keys.service.ts](src/backend/src/ai/litellm/tenant-keys.service.ts)).
@@ -66,9 +71,11 @@ Tu jest najważniejsza decyzja projektowa, więc rozwinę ją trochę dokładnie
 Uważaj na jedno: end userzy są w LiteLLM globalni, nie per team, więc id użytkowników muszą być unikalne w całym systemie (stąd UUID-y).
 
 ![Virtual Keys: klucz service account tenanta](images/05-virtual-keys.png)
+
 *Virtual Keys. Klucz tenanta ma alias z id teamu, nie ma właściciela i jest przypięty do teamu.*
 
 ![Szczegóły klucza: ile jeszcze można wydać](images/06-key-detail.png)
+
 *Strona klucza pokazuje wydatki i to, ile zostało do wyczerpania budżetu teamu, na którym klucz stoi.*
 
 ### Śledzenie zużycia i kosztów
@@ -84,20 +91,25 @@ Co do wglądu w dane, panel ma kilka widoków (strona Usage, wybór w pierwszym 
 Wszystko da się wyeksportować do CSV. Mała pułapka: widoki "User Activity" i "Spend Per User Within Team" liczą tylko użytkowników wewnętrznych LiteLLM, więc użytkownicy aplikacji wyświetlają się tam jako "(no user)". Do ich zużycia służy Customer Usage.
 
 ![Usage: widok Team Usage](images/08-usage-team.png)
+
 *Usage → Team Usage: wydatki, liczba requestów (w tym nieudanych) i tokeny, rozbite po modelach.*
 
 ![Usage: widok Customer Usage](images/09-usage-customer.png)
+
 *Usage → Customer Usage: wydatki per użytkownik aplikacji. Cztery UUID-y to użytkownicy demo.*
 
 ![Usage: widok Tag Usage](images/10-usage-tag.png)
+
 *Usage → Tag Usage: koszty per tag, w tym `chat` i `tenant:<id>`.*
 
 Poza agregatami są jeszcze logi: każdy request z modelem, deploymentem, tokenami, kosztem, opóźnieniem, statusem, kluczem, teamem i end userem. Prompty i odpowiedzi nie są domyślnie zapisywane (ustawione w [config.yaml](litellm/config.yaml)), a logi są trzymane przez 90 dni. Jeśli potrzebujesz zapytań, których panel nie ma, w [README.md](README.md) jest przykład SQL-a na bazie LiteLLM i lista tabel, w których leżą logi i agregaty.
 
 ![Logs: lista requestów, w tym odrzuconych](images/11-logs.png)
+
 *Logs. Trzy czerwone wpisy na górze to requesty odrzucone przez limit użytkownika, o którym za chwilę.*
 
 ![Logs: szczegóły jednego requestu](images/12-log-detail.png)
+
 *Szczegóły requestu: model, który odpowiedział, tokeny, koszt, czasy i tagi. Id wywołania z nagłówka odpowiedzi to ten sam, który zapisujemy przy wiadomości w aplikacji.*
 
 ## Budżet per tenant
@@ -106,6 +118,7 @@ W poprzednim demo budżet był zarządzany przez nas. Teraz w pełni śledzi to 
 Po przekroczeniu budżetu LiteLLM odrzuca request, a [litellm-errors.ts](src/backend/src/ai/litellm/litellm-errors.ts) zamienia to w błąd `spending_limit_exceeded` z komunikatem dla użytkownika. Użytkownik w UI widzi tylko procenty, a odczyt budżetu teamu jest zrobiony w kontrolerze czatu ([chat.controller.ts](src/backend/src/ai/chat/chat.controller.ts)).
 
 ![Chat: wyczerpany budżet teamu](images/17-chat-budget.png)
+
 *Budżet teamu wyczerpany. Pasek zrobił się czerwony, a wiadomość została odrzucona zanim cokolwiek zapisaliśmy.*
 
 Niestety ten sam haczyk co wcześniej: budżet jest sprawdzany przed wywołaniem, a koszt znamy dopiero po odpowiedzi, więc ostatnia wiadomość może go lekko przekroczyć. LiteLLM tego nie zmienia, więc nadal warto ograniczać `max_output_tokens` (w demo robi to aplikacja). Za to dostajemy rzeczy, które wcześniej zostawiłem jako "do zrobienia": miękki budżet (`soft_budget`) i alerty po przekroczeniu progu, np. 80%, wysyłane na Slacka lub mailem. W demo alertów nie konfigurowałem, ale są w panelu w sekcji Alerts.
@@ -120,9 +133,11 @@ Wcześniej własny sliding window w Postgresie, lock per tenant i osobne tabele.
 Użycie leżą w Redisie, więc działają poprawnie przy wielu instancjach. Odpowiedź 429 zawiera nagłówki `retry-after` i `x-ratelimit-*`, które backend mapuje na własny błąd z czasem oczekiwania ([litellm-errors.ts](src/backend/src/ai/litellm/litellm-errors.ts)).
 
 ![Budgets: domyślne limity użytkownika](images/07-budgets.png)
+
 *Budgets: rekord `per-user-default` z limitami 100 000 TPM i 10 RPM, bez limitu w USD.*
 
 ![Chat: limit użytkownika](images/16-chat-rate-limit.png)
+
 *Jedenasty request w ciągu minuty od tego samego użytkownika. Inny użytkownik tego samego teamu może dalej pisać.*
 
 ## Rate limity providerów, cooldown i fallback
@@ -132,14 +147,17 @@ Ostatnia część, bolesna przy własnej implementacji: co robić, gdy provider 
 - **Fallback.** Gdy model zawiedzie po wszystkich ponowieniach, ten sam request trafia do następnego modelu z listy. W demo Sonnet ma fallback na GPT-6.2 Sol i odwrotnie, a tańsze modele na siebie nawzajem. Jest też osobny fallback na większe okno kontekstu, dla promptów, które nie mieszczą się w oknie modelu. Fallback działa tylko na modele, których wywołujący może używać, więc nie da się nim obejść ograniczeń teamu.
 
 ![Router Settings: cooldown i retry z configu](images/13-router-settings.png)
+
 *Settings → Router Settings. Ustawienia z pliku mają plakietkę "config.yaml" i są zablokowane w panelu.*
 
 ![Router Settings: fallbacki](images/14-router-fallbacks.png)
+
 *Zakładka Fallbacks: pary modeli zdefiniowane w configu. Można je też zmieniać z panelu i API, ale ja trzymam je w pliku.*
 
 W trybie fake ([config.fake.yaml](litellm/config.fake.yaml)) Sonnet zawsze odpowiada błędem rate limit, więc fallback widać na pierwszej wiadomości. Aplikacja dowiaduje się o nim z nagłówka odpowiedzi z nazwą modelu, który odpowiedział, i pokazuje w UI plakietkę "answered by ...".
 
 ![Chat: odpowiedź po fallbacku](images/15-chat-fallback.png)
+
 *Wybrany claude-sonnet-5-5, a odpowiedział gpt-6.2-sol. Użytkownik dostał odpowiedź, a nie błąd 429.*
 
 Zwróć uwagę, ile kodu po stronie aplikacji to jest. Dokładnie zero. W [litellm-errors.ts](src/backend/src/ai/litellm/litellm-errors.ts) jest tylko obsługa sytuacji, w której fallbacki też się wyczerpały (wtedy użytkownik dostaje komunikat, że model jest zajęty). To jest ten sam fragment, który w pierwszym demo musiałem wydzielać do `ProviderRateLimitedError`, serwisu cooldownów i osobnej tabeli.
@@ -149,7 +167,8 @@ Jedna z największych zalet to różne sposoby konfiguracji tej samej rzeczy. Ś
 
 | Co | Jako kod / skrypt | Panel | API |
 |---|---|---|---|
-| Modele i ceny | [config.yaml](litellm/config.yaml) | Model Management | tak |
+| Modele | [config.yaml](litellm/config.yaml) | Model Management | tak |
+| Ceny | wbudowana mapa LiteLLM (`model_info` tylko dla modeli spoza niej) | Cost Tracking (rabaty, marża) | tak |
 | Retry, cooldown, fallbacki | [config.yaml](litellm/config.yaml) | Router Settings | tak |
 | Teamy (tenanci): modele, budżet, limity | [setup-demo-team.sh](litellm/scripts/setup-demo-team.sh) | Teams | `/team/new`, `/team/update`, `/team/block` |
 | Domyślne limity użytkowników | [setup-demo-team.sh](litellm/scripts/setup-demo-team.sh) i `max_end_user_budget_id` w configu | Budgets | `/budget/new`, `/budget/update` |
@@ -162,6 +181,7 @@ Przykłady wywołań API (tworzenie klucza, teamu, blokowanie użytkownika, zmia
 Do panelu loguje się wbudowany admin z env albo kluczem master. Dodatkowych adminów zapraszasz z poziomu Internal Users (rola Admin albo Admin Viewer tylko do odczytu), a LiteLLM generuje link zaproszeniowy, który zaproszony otwiera i ustawia hasło. Admin per tenant, który zarządza tylko kluczami swojego teamu, to funkcja Enterprise według dokumentacji LiteLLM.
 
 ![Invite User: zapraszanie dodatkowych adminów](images/18-invite-user.png)
+
 *Internal Users → Invite User. Ta sama operacja jest dostępna w API.*
 
 ## Co z tego nie wynika (czyli uczciwe minusy)
